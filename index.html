@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Catch the Coins — Enkel HTML/JS-spel</title>
+  <style>
+    :root{--bg:#0b1220;--panel:#0f1724;--accent:#ffd166;--player:#60a5fa}
+    html,body{height:100%;margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,'Helvetica Neue',Arial}
+    body{background:linear-gradient(180deg,var(--bg) 0%, #071024 100%);color:#e6eef8;display:flex;align-items:center;justify-content:center}
+    .wrap{width:900px;max-width:96vw;background:linear-gradient(180deg,rgba(255,255,255,0.03),transparent);border-radius:12px;padding:18px;box-shadow:0 10px 30px rgba(2,6,23,0.6);}
+    header{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+    h1{font-size:18px;margin:0}
+    .controls{display:flex;gap:8px;align-items:center}
+    button{background:transparent;border:1px solid rgba(255,255,255,0.06);padding:8px 12px;border-radius:8px;color:inherit;cursor:pointer}
+    button.primary{background:var(--accent);color:#082032;border:none}
+    .game-area{position:relative;width:100%;height:520px;background:linear-gradient(180deg,#07132a,#041025);border-radius:10px;overflow:hidden;border:1px solid rgba(255,255,255,0.03)}
+    canvas{display:block;width:100%;height:100%}
+    .hud{display:flex;gap:12px;padding:8px 0;align-items:center}
+    .hud .box{background:rgba(255,255,255,0.02);padding:8px 12px;border-radius:8px}
+    .footer{margin-top:12px;font-size:13px;color:#bcd3ee}
+    @media (max-width:520px){.wrap{padding:12px}.game-area{height:380px}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Catch the Coins — fånga mynten!</h1>
+      <div class="controls">
+        <button id="startBtn" class="primary">Starta spel</button>
+        <button id="restartBtn">Starta om</button>
+        <label style="font-size:13px">Svårighet:
+          <select id="difficulty">
+            <option value="easy">Lätt</option>
+            <option value="medium" selected>Medium</option>
+            <option value="hard">Svår</option>
+          </select>
+        </label>
+      </div>
+    </header>
+
+    <div class="hud">
+      <div class="box">Poäng: <strong id="score">0</strong></div>
+      <div class="box">Liv: <strong id="lives">3</strong></div>
+      <div class="box">Tid: <strong id="time">60</strong>s</div>
+    </div>
+
+    <div class="game-area" id="gameArea">
+      <canvas id="game"></canvas>
+    </div>
+
+    <p class="footer">Styr: vänster/höger-piltangenter eller dra med mus/touch. Klicka <em>Starta spel</em> för att köra.</p>
+  </div>
+
+<script>
+// Enkel, självbärande HTML/JS spel: "Catch the Coins"
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const startBtn = document.getElementById('startBtn');
+  const restartBtn = document.getElementById('restartBtn');
+  const scoreEl = document.getElementById('score');
+  const livesEl = document.getElementById('lives');
+  const timeEl = document.getElementById('time');
+  const diffSel = document.getElementById('difficulty');
+  const gameArea = document.getElementById('gameArea');
+
+  let W, H, lastTime = 0, accum = 0;
+  let player, coins = [], particles = [], running = false, score = 0, lives = 3, timeLeft = 60;
+  let difficulty = 'medium';
+
+  function resize(){
+    const rect = gameArea.getBoundingClientRect();
+    canvas.width = Math.floor(rect.width);
+    canvas.height = Math.floor(rect.height);
+    W = canvas.width; H = canvas.height;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  function rand(min,max){return Math.random()*(max-min)+min}
+
+  function createPlayer(){
+    return {
+      x: W/2, y: H-50, w: 84, h: 18, speed: 420, vx:0
+    }
+  }
+
+  function spawnCoin(){
+    const size = rand(14,28);
+    coins.push({x:rand(size, W-size), y:-size, r:size/2, vy: rand(80,160), rot: rand(0,Math.PI*2) });
+  }
+
+  function spawnParticle(x,y){
+    for(let i=0;i<8;i++){
+      particles.push({x,y,vx:rand(-120,120),vy:rand(-260,-60),life:rand(0.4,0.9)})
+    }
+  }
+
+  function reset(){
+    coins=[];particles=[];score=0;lives=3;timeLeft=60;running=false;
+    player=createPlayer();scoreEl.textContent=score;livesEl.textContent=lives;timeEl.textContent=timeLeft;
+  }
+  reset();
+
+  function start(){
+    if(running) return;
+    difficulty = diffSel.value;
+    running = true;
+    lastTime = performance.now();
+    requestAnimationFrame(loop);
+  }
+
+  function restart(){ reset(); start(); }
+
+  startBtn.addEventListener('click', start);
+  restartBtn.addEventListener('click', () => { reset(); start(); });
+
+  // Controls: keyboard & mouse/touch
+  const keys = {};
+  window.addEventListener('keydown', e=>{ keys[e.key]=true });
+  window.addEventListener('keyup', e=>{ keys[e.key]=false });
+
+  let dragging = false;
+  const pointer = (e)=>{
+    const rect = canvas.getBoundingClientRect();
+    const px = (e.touches? e.touches[0].clientX : e.clientX) - rect.left;
+    player.x = Math.max(player.w/2, Math.min(W-player.w/2, px));
+  }
+  canvas.addEventListener('mousedown', e=>{ dragging=true; pointer(e); });
+  canvas.addEventListener('mousemove', e=>{ if(dragging) pointer(e); });
+  window.addEventListener('mouseup', ()=>dragging=false);
+  canvas.addEventListener('touchstart', e=>{ dragging=true; pointer(e); e.preventDefault(); },{passive:false});
+  canvas.addEventListener('touchmove', e=>{ pointer(e); e.preventDefault(); },{passive:false});
+  window.addEventListener('touchend', ()=>dragging=false);
+
+  function loop(now){
+    const dt = Math.min(0.05,(now-lastTime)/1000); lastTime = now;
+    update(dt);
+    render();
+    if(running) requestAnimationFrame(loop);
+  }
+
+  let spawnTimer = 0;
+  function update(dt){
+    accum += dt; // for per-second timers
+    // difficulty settings
+    let spawnRate = difficulty=='easy' ? 0.9 : difficulty=='hard'? 0.45 : 0.7;
+    let coinSpeedMult = difficulty=='easy'? 0.9 : difficulty=='hard'? 1.35 : 1.0;
+
+    // keyboard
+    if(keys['ArrowLeft']||keys['a']) player.x -= player.speed*dt;
+    if(keys['ArrowRight']||keys['d']) player.x += player.speed*dt;
+    // clamp
+    player.x = Math.max(player.w/2, Math.min(W-player.w/2, player.x));
+
+    // spawn coins
+    spawnTimer += dt;
+    if(spawnTimer > spawnRate){ spawnTimer = 0; spawnCoin(); }
+
+    // update coins
+    for(let i=coins.length-1;i>=0;i--){
+      const c = coins[i];
+      c.vy += 80*dt; // gravity
+      c.y += c.vy*dt * coinSpeedMult;
+      c.rot += dt*2;
+      // collision with player
+      if(c.y + c.r > player.y - player.h/2 && c.y - c.r < player.y + player.h/2){
+        if(c.x > player.x - player.w/2 && c.x < player.x + player.w/2){
+          // caught
+          score += Math.round(10 + c.r);
+          scoreEl.textContent = score;
+          spawnParticle(c.x,c.y);
+          coins.splice(i,1);
+          continue;
+        }
+      }
+      // missed
+      if(c.y - c.r > H){
+        coins.splice(i,1);
+        lives--; livesEl.textContent=lives;
+        if(lives<=0){ endGame(); return; }
+      }
+    }
+
+    // update particles
+    for(let i=particles.length-1;i>=0;i--){
+      const p = particles[i];
+      p.x += p.vx*dt; p.y += p.vy*dt; p.vy += 480*dt; p.life -= dt;
+      if(p.life<=0) particles.splice(i,1);
+    }
+
+    // time countdown
+    if(accum>=1){
+      accum=0; timeLeft--; timeEl.textContent=timeLeft;
+      if(timeLeft<=0){ endGame(); }
+    }
+  }
+
+  function endGame(){
+    running=false;
+    // simple end overlay
+    ctx.save();
+    ctx.fillStyle='rgba(3,7,15,0.6)';
+    ctx.fillRect(0,0,W,H);
+    ctx.fillStyle='#fff'; ctx.textAlign='center';
+    ctx.font='32px system-ui'; ctx.fillText('Spelet slut', W/2, H/2 - 20);
+    ctx.font='18px system-ui'; ctx.fillText('Poäng: ' + score, W/2, H/2 + 14);
+    ctx.restore();
+  }
+
+  function drawPlayer(){
+    const p = player;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.beginPath();
+    ctx.moveTo(-p.w/2, p.h/2);
+    ctx.lineTo(-p.w/2, -p.h/2);
+    ctx.quadraticCurveTo(0, -p.h - 14, p.w/2, -p.h/2);
+    ctx.lineTo(p.w/2, p.h/2);
+    ctx.closePath();
+    // fill
+    const g = ctx.createLinearGradient(-p.w/2, -p.h, p.w/2, p.h);
+    g.addColorStop(0,'#0ea5e9'); g.addColorStop(1,'#2563eb');
+    ctx.fillStyle = g; ctx.fill();
+    // outline
+    ctx.lineWidth=2; ctx.strokeStyle='rgba(255,255,255,0.12)'; ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawCoin(x,y,r,rot){
+    ctx.save(); ctx.translate(x,y); ctx.rotate(rot);
+    // coin edge
+    ctx.beginPath(); ctx.arc(0,0,r,0,Math.PI*2); ctx.fillStyle='#ffd166'; ctx.fill();
+    // inner shine
+    ctx.beginPath(); ctx.ellipse(-r*0.2,-r*0.15,r*0.45,r*0.28,0,0,Math.PI*2); ctx.fillStyle='rgba(255,255,255,0.32)'; ctx.fill();
+    // detail lines
+    ctx.beginPath(); ctx.rect(-0.6*r,-r*0.9,r*1.2,r*1.8); ctx.globalCompositeOperation='destination-out'; ctx.fill(); ctx.globalCompositeOperation='source-over';
+    ctx.restore();
+  }
+
+  function render(){
+    // background
+    ctx.clearRect(0,0,W,H);
+    // stars background
+    for(let i=0;i<50;i++){
+      // deterministic-ish, lightweight starfield
+      const sx = (i*97) % W; const sy = ((i*53)%H);
+      ctx.fillStyle = 'rgba(255,255,255,0.02)'; ctx.fillRect(sx,sy,2,2);
+    }
+
+    // coins
+    for(const c of coins) drawCoin(c.x,c.y,c.r,c.rot);
+    // player
+    drawPlayer();
+
+    // particles
+    for(const p of particles){
+      ctx.globalAlpha = Math.max(0, p.life);
+      ctx.fillStyle = '#ffd166'; ctx.fillRect(p.x-2,p.y-2,4,4);
+      ctx.globalAlpha = 1;
+    }
+
+    // HUD (extra)
+    ctx.fillStyle='rgba(0,0,0,0.15)'; ctx.fillRect(8,8,220,34);
+  }
+
+  // make initial spawn so it feels alive
+  for(let i=0;i<6;i++) spawnCoin();
+
+  // expose restart via button
+  window.addEventListener('blur', ()=>{ /* pause if you like */ });
+
+  // start automatically if desired
+  // start();
+
+  // Helpful: allow user to open file locally
+  // Nothing else needed — game runs in browser. 
+})();
+</script>
+</body>
+</html>
